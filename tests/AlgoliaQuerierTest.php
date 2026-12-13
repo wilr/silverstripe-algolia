@@ -78,7 +78,7 @@ class AlgoliaQuerierTest extends SapphireTest
     protected function tearDown(): void
     {
         Injector::inst()->registerService(new TestAlgoliaService(), AlgoliaService::class);
-        TestAlgoliaServiceIndexWithHit::$objectSilverstripeId = 0;
+        TestAlgoliaServiceIndexWithHit::reset();
 
         parent::tearDown();
     }

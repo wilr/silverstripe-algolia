@@ -15,6 +15,21 @@ use Throwable;
 class AlgoliaQuerier
 {
     /**
+     * Key used to store the Algolia hit on each returned record. Read it with
+     * {@see \Wilr\SilverStripe\Algolia\Extensions\AlgoliaObjectExtension::getAlgoliaHit()}.
+     */
+    public const HIT_DATA_KEY = '__algoliaHit';
+
+    /**
+     * Highlight tags requested from Algolia when the search parameters don't
+     * set their own. These are Algolia's defaults; sending them explicitly
+     * means snippets can be escaped safely whatever the index settings say.
+     */
+    public const DEFAULT_HIGHLIGHT_PRE_TAG = '<em>';
+
+    public const DEFAULT_HIGHLIGHT_POST_TAG = '</em>';
+
+    /**
      * Raw Algolia SDK response payload from the previous query, when available.
      *
      * @var array<string, mixed>|null
@@ -44,6 +59,11 @@ class AlgoliaQuerier
             $selectedIndex = (string) $picked;
         }
 
+        $searchParameters += [
+            'highlightPreTag' => self::DEFAULT_HIGHLIGHT_PRE_TAG,
+            'highlightPostTag' => self::DEFAULT_HIGHLIGHT_POST_TAG,
+        ];
+
         try {
             $selectedIndexEnvironment = $service->environmentizeIndex($selectedIndex);
             $index = $service->getSearchClient()->initIndex($selectedIndexEnvironment);
@@ -57,8 +77,9 @@ class AlgoliaQuerier
 
         if ($results && isset($results['hits'])) {
             $totalItems = isset($results['nbHits']) ? $results['nbHits'] : 0;
+            $firstPosition = (int) ($results['page'] ?? 0) * (int) ($results['hitsPerPage'] ?? 0) + 1;
 
-            foreach ($results['hits'] as $hit) {
+            foreach (array_values($results['hits']) as $hitIndex => $hit) {
                 $className = isset($hit['objectClassName']) ? $hit['objectClassName'] : null;
                 $id = isset($hit['objectSilverstripeID']) ? $hit['objectSilverstripeID'] : null;
 
@@ -71,6 +92,16 @@ class AlgoliaQuerier
                     $record = $className::get()->byId($id);
 
                     if ($record && $record->canView()) {
+                        $record->setDynamicData(self::HIT_DATA_KEY, [
+                            'hit' => $hit,
+                            'queryID' => $results['queryID'] ?? null,
+                            // 1-based position in the whole result set, as
+                            // expected by Algolia Insights click events
+                            'position' => $firstPosition + $hitIndex,
+                            'highlightPreTag' => (string) $searchParameters['highlightPreTag'],
+                            'highlightPostTag' => (string) $searchParameters['highlightPostTag'],
+                        ]);
+
                         $records->push($record);
                     } else {
                         $totalItems--;

@@ -331,6 +331,44 @@ class PageController extends ContentController
 }
 ```
 
+### Snippets and highlighting
+
+Each record returned by `fetchResults()` keeps the Algolia hit it came from.
+To show Algolia's snippet of long content (such as the page content in
+`objectForTemplate`), list the attribute in `attributesToSnippet`, either in the
+search parameters or in the index settings:
+
+```php
+$results = Injector::inst()->get(AlgoliaQuerier::class)->fetchResults(
+    'indexName',
+    $this->request->getVar('search'),
+    [
+        'attributesToSnippet' => ['objectForTemplate:30'],
+    ]
+);
+```
+
+Then use `$AlgoliaSnippet` and `$AlgoliaHighlight` in your results template:
+
+```html
+<% loop $Results %>
+    <h3><a href="$Link">$AlgoliaHighlight('objectTitle')</a></h3>
+    <p>$AlgoliaSnippet('objectForTemplate')</p>
+<% end_loop %>
+```
+
+Algolia doesn't escape the text it returns, so these helpers escape it and keep
+only the highlight tags (`<em>` by default; set `highlightPreTag` and
+`highlightPostTag` in the search parameters to change them). If the hit has no
+snippet or highlight for the attribute they return its escaped value, and on
+records that didn't come from a search they return nothing.
+
+In PHP, `getAlgoliaHit()` returns the raw hit. For
+[click analytics](https://www.algolia.com/doc/guides/sending-events/getting-started/),
+search with `'clickAnalytics' => true` and use `getAlgoliaQueryID()` and
+`getAlgoliaPosition()`. The position is 1-based across all pages and stays
+correct when hits for missing or unviewable records are dropped.
+
 Or alternatively you can make use of JS Search SDK
 (https://www.algolia.com/doc/api-client/getting-started/install/javascript/)
 
