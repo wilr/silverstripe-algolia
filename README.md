@@ -247,6 +247,39 @@ public function canIndexInAlgolia(): bool
 }
 ```
 
+### Restricted pages
+
+Pages that a logged out visitor can't view (for example "Logged-in users" or
+"Only these groups", set directly, inherited from a parent page or from the
+site settings) are not indexed. The search-only API key used by front-end
+search is public, so anything in the index can be read by anyone who has it.
+
+Only pages are checked this way. For other indexed objects, use
+`canIndexInAlgolia()` (above) to exclude records that shouldn't be public.
+
+If you need restricted pages to be searchable, you can index them:
+
+```yaml
+Wilr\SilverStripe\Algolia\Extensions\AlgoliaObjectExtension:
+  index_restricted_pages: true
+```
+
+Only do this if every search goes through `AlgoliaQuerier` on the server
+(it drops results the current member can't view), or if you limit what each
+user can search with
+[secured API keys](https://www.algolia.com/doc/guides/security/api-keys/how-to/user-restricted-access-to-data/).
+
+Publishing a page removes it from the index if it has become restricted.
+Changing the permissions of a parent page or the site settings doesn't
+republish the pages that inherit them, and reindexing skips restricted pages
+without removing ones already in the index. After changing inherited
+permissions, or when upgrading from a version that indexed restricted pages,
+rebuild the index with `--clear`:
+
+```
+./vendor/bin/sake algolia-index --clear
+```
+
 ### Queued Indexing
 
 To reduce the impact of waiting on a third-party service while publishing
