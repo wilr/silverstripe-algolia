@@ -3,12 +3,15 @@
 namespace Wilr\SilverStripe\Algolia\Tests;
 
 use SilverStripe\Core\Config\Config;
+use SilverStripe\Core\Injector\Injector;
 use SilverStripe\Dev\SapphireTest;
 use SilverStripe\Security\InheritedPermissions;
 use SilverStripe\Security\Group;
 use SilverStripe\SiteConfig\SiteConfig;
 use SilverStripe\Versioned\Versioned;
 use Wilr\SilverStripe\Algolia\Extensions\AlgoliaObjectExtension;
+use Wilr\SilverStripe\Algolia\Service\AlgoliaIndexer;
+use Wilr\SilverStripe\Algolia\Tasks\AlgoliaReindex;
 use Wilr\SilverStripe\Algolia\Tests\PageCrawler\CrawlerTestPage;
 
 /**
@@ -130,6 +133,29 @@ class AlgoliaRestrictedPagesTest extends SapphireTest
         $page->write();
 
         $this->assertFalse(AlgoliaObjectExtension::shouldBlockIndexingForAlgolia($page));
+    }
+
+    public function testReindexRemovesChildThatInheritsANewRestriction(): void
+    {
+        $indexer = new TestAlgoliaIndexer();
+        Injector::inst()->registerService($indexer, AlgoliaIndexer::class);
+
+        $parent = $this->createPage(InheritedPermissions::ANYONE);
+        $child = $this->createPage(InheritedPermissions::INHERIT, $parent->ID);
+        AlgoliaObjectExtension::runTouchAlgoliaIndexedDate($child);
+
+        // Restricting the parent doesn't republish the child
+        $parent->CanViewType = InheritedPermissions::LOGGED_IN_USERS;
+        $parent->write();
+        $parent->publishSingle();
+
+        $this->assertNotContains($child->AlgoliaUUID, $indexer->deletedUuids());
+
+        $child = CrawlerTestPage::get()->byID($child->ID);
+        AlgoliaReindex::create()->indexItems('index', CrawlerTestPage::get()->filter('ID', $child->ID), null);
+
+        $this->assertContains($child->AlgoliaUUID, $indexer->deletedUuids());
+        $this->assertNull(CrawlerTestPage::get()->byID($child->ID)->AlgoliaIndexed);
     }
 
     private function createPage(string $canViewType, int $parentId = 0): CrawlerTestPage

@@ -163,7 +163,9 @@ bulk reindex via a queued job `AlgoliaReindexAllJob`.
 
 ### Optional
 
-`force` forces every Silverstripe record to be re-synced.
+`force` forces every Silverstripe record to be re-synced. Records that are in
+the index but can no longer be indexed (for example, `canIndexInAlgolia()` now
+returns false) are removed.
 
 ```sh
 ./vendor/bin/sake algolia-index --force
@@ -271,14 +273,17 @@ user can search with
 
 Publishing a page removes it from the index if it has become restricted.
 Changing the permissions of a parent page or the site settings doesn't
-republish the pages that inherit them, and reindexing skips restricted pages
-without removing ones already in the index. After changing inherited
-permissions, or when upgrading from a version that indexed restricted pages,
-rebuild the index with `--clear`:
+republish the pages that inherit them, so they stay in the index until the
+next full reindex. Reindexing removes records that are in the index but can no
+longer be indexed. After changing inherited permissions, or when upgrading
+from a version that indexed restricted pages, run a full reindex:
 
 ```
-./vendor/bin/sake algolia-index --clear
+./vendor/bin/sake algolia-index --force
 ```
+
+Without `--force` the task only looks at records that aren't in the index yet,
+so it won't find these. `AlgoliaReindexAllJob` always looks at every record.
 
 ### Queued Indexing
 

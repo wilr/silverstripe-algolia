@@ -400,6 +400,16 @@ class AlgoliaObjectExtension extends Extension
         return $extension->withOwner($owner, static fn (): bool => $extension->doImmediateIndexInAlgolia());
     }
 
+    /**
+     * Runs {@see removeFromAlgolia()} with a correctly scoped extension instance.
+     */
+    public static function runRemoveFromAlgolia(DataObject $owner): bool
+    {
+        $extension = Injector::inst()->create(static::class);
+
+        return $extension->withOwner($owner, static fn (): bool => $extension->removeFromAlgolia());
+    }
+
     public static function runTouchAlgoliaIndexedDate(DataObject $owner): void
     {
         $extension = Injector::inst()->create(static::class);
