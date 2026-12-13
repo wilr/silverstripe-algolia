@@ -175,7 +175,10 @@ class AlgoliaReindexAllJob extends AbstractQueuedJob implements QueuedJob
 
                 if ($item) {
                     if (AlgoliaObjectExtension::shouldBlockIndexingForAlgolia($item)) {
-                        $this->addMessage(sprintf('Skipped indexing %s %s', $class, (string) $item->ID));
+                        $message = $task->removeBlockedItem($item)
+                            ? 'Removed %s %s from the index'
+                            : 'Skipped indexing %s %s';
+                        $this->addMessage(sprintf($message, $class, (string) $item->ID));
                     } elseif ($task->indexItem($item)) {
                         $this->addMessage(sprintf('Successfully indexed %s %s', $class, (string) $item->ID));
                     } else {

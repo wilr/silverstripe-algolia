@@ -213,6 +213,8 @@ class AlgoliaReindex extends BuildTask
         }
 
         if (AlgoliaObjectExtension::shouldBlockIndexingForAlgolia($obj)) {
+            $this->removeBlockedItem($obj);
+
             return false;
         }
 
@@ -223,6 +225,23 @@ class AlgoliaReindex extends BuildTask
         return AlgoliaObjectExtension::runDoImmediateIndexInAlgolia($obj);
     }
 
+
+    /**
+     * Remove a record which can no longer be indexed (for example a page that
+     * has been hidden from search or restricted) but is still marked as being
+     * in the index. Records that aren't in the index are left alone, so this
+     * doesn't make an API call for every blocked record on every reindex.
+     *
+     * @return bool True if the record was removed from the index
+     */
+    public function removeBlockedItem(DataObject $obj): bool
+    {
+        if (!$obj->hasField('AlgoliaIndexed') || !$obj->getField('AlgoliaIndexed')) {
+            return false;
+        }
+
+        return AlgoliaObjectExtension::runRemoveFromAlgolia($obj);
+    }
 
     /**
      * @param DataList<DataObject>|null $items
@@ -237,6 +256,7 @@ class AlgoliaReindex extends BuildTask
     {
         $algoliaService = Injector::inst()->get(AlgoliaService::class);
         $count = 0;
+        $removed = 0;
         $skipped = 0;
         $total = ($items instanceof DataList) ? $items->count() : 0;
         $batchSize = max(1, (int) $this->config()->get('batch_size'));
@@ -267,8 +287,18 @@ class AlgoliaReindex extends BuildTask
                 // fetch the actual instance
                 $instance = DataObject::get($item->ClassName)->byID($item->ID);
 
-                if (!$instance || AlgoliaObjectExtension::shouldBlockIndexingForAlgolia($instance)) {
+                if (!$instance) {
                     $skipped++;
+
+                    continue;
+                }
+
+                if (AlgoliaObjectExtension::shouldBlockIndexingForAlgolia($instance)) {
+                    if ($this->removeBlockedItem($instance)) {
+                        $removed++;
+                    } else {
+                        $skipped++;
+                    }
 
                     continue;
                 }
@@ -317,10 +347,11 @@ class AlgoliaReindex extends BuildTask
         }
 
         $summary = sprintf(
-            "%sNumber of objects indexed in %s: %s, Skipped %s",
+            "%sNumber of objects indexed in %s: %s, Removed %s, Skipped %s",
             PHP_EOL,
             $indexName,
             $count,
+            $removed,
             $skipped
         );
 

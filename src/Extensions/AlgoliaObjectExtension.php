@@ -3,6 +3,7 @@
 namespace Wilr\SilverStripe\Algolia\Extensions;
 
 use Psr\Log\LoggerInterface;
+use SilverStripe\CMS\Model\SiteTree;
 use SilverStripe\Core\Config\Configurable;
 use SilverStripe\Core\Injector\Injector;
 use SilverStripe\Forms\FieldList;
@@ -12,6 +13,7 @@ use SilverStripe\ORM\DB;
 use Ramsey\Uuid\Uuid;
 use SilverStripe\Core\Convert;
 use SilverStripe\Core\Extension;
+use SilverStripe\Security\Member;
 use SilverStripe\Versioned\Versioned;
 use Symbiote\QueuedJobs\Services\QueuedJobService;
 use Throwable;
@@ -35,6 +37,19 @@ class AlgoliaObjectExtension extends Extension
      * @config
      */
     private static bool $use_queued_indexing = false;
+
+    /**
+     * Whether to index pages which anonymous visitors can't view, such as
+     * pages limited to logged-in users or specific groups.
+     *
+     * Algolia search-only API keys are public, so only enable this if every
+     * search goes through {@see \Wilr\SilverStripe\Algolia\Service\AlgoliaQuerier}
+     * (which drops records the current member can't view) or you restrict
+     * results with secured API keys.
+     *
+     * @config
+     */
+    private static bool $index_restricted_pages = false;
 
     private static array $db = [
         'AlgoliaIndexed' => 'Datetime',
@@ -79,11 +94,34 @@ class AlgoliaObjectExtension extends Extension
      */
     public function canIndexInAlgolia(): bool
     {
-        if ($this->owner->hasField('ShowInSearch')) {
-            return $this->owner->ShowInSearch;
+        if ($this->owner->hasField('ShowInSearch') && !$this->owner->ShowInSearch) {
+            return false;
+        }
+
+        if (!$this->config()->get('index_restricted_pages') && !$this->isPubliclyViewable()) {
+            return false;
         }
 
         return true;
+    }
+
+    /**
+     * Whether an anonymous visitor can view the published version of this
+     * page. Only applies to pages: other objects commonly don't define
+     * canView() for the public, so use canIndexInAlgolia() on them to exclude
+     * private records.
+     */
+    public function isPubliclyViewable(): bool
+    {
+        $owner = $this->owner;
+
+        if (!$owner instanceof SiteTree) {
+            return true;
+        }
+
+        // Check as a logged out visitor, not whoever triggered the index
+        // (e.g. a CMS user publishing the page).
+        return (bool) Member::actAs(null, static fn () => $owner->canViewStage(Versioned::LIVE));
     }
 
     /**
@@ -360,6 +398,16 @@ class AlgoliaObjectExtension extends Extension
         $extension = Injector::inst()->create(static::class);
 
         return $extension->withOwner($owner, static fn (): bool => $extension->doImmediateIndexInAlgolia());
+    }
+
+    /**
+     * Runs {@see removeFromAlgolia()} with a correctly scoped extension instance.
+     */
+    public static function runRemoveFromAlgolia(DataObject $owner): bool
+    {
+        $extension = Injector::inst()->create(static::class);
+
+        return $extension->withOwner($owner, static fn (): bool => $extension->removeFromAlgolia());
     }
 
     public static function runTouchAlgoliaIndexedDate(DataObject $owner): void
