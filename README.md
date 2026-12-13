@@ -336,6 +336,14 @@ Wilr\SilverStripe\Algolia\Service\AlgoliaPageCrawler:
   content_xpath_selector: '//[data-index]'
 ```
 
+Pages are rendered outside of a normal request, so controller `init()` logic
+(such as choosing a theme) does not run. If your site sets up rendering context
+in `init()`, add an extension to `AlgoliaPageCrawler` to do the same. It can
+implement `onBeforeCrawl()`, `updateCrawlThemes(array &$themes)` and
+`onAfterCrawl()`; `onAfterCrawl()` runs even if rendering fails, so use it to
+undo anything `onBeforeCrawl()` changed. When the subsites module is installed,
+pages are crawled with their own subsite state and theme automatically.
+
 ## Subsite support
 
 If you use the Silverstripe Subsite module to run multiple websites you can

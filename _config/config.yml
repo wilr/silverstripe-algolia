@@ -14,3 +14,11 @@ SilverStripe\CMS\Model\VirtualPage:
     - AlgoliaUUID
     - AlgoliaIndexed
     - AlgoliaError
+---
+Name: silverstripe-algolia-subsites
+Only:
+  moduleexists: silverstripe/subsites
+---
+Wilr\SilverStripe\Algolia\Service\AlgoliaPageCrawler:
+  extensions:
+    - Wilr\SilverStripe\Algolia\Extensions\SubsitesPageCrawlerExtension
