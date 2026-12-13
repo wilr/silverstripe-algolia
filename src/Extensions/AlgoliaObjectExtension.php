@@ -10,6 +10,8 @@ use SilverStripe\Forms\FieldList;
 use SilverStripe\Forms\ReadonlyField;
 use SilverStripe\ORM\DataObject;
 use SilverStripe\ORM\DB;
+use SilverStripe\ORM\FieldType\DBField;
+use SilverStripe\ORM\FieldType\DBHTMLText;
 use Ramsey\Uuid\Uuid;
 use SilverStripe\Core\Convert;
 use SilverStripe\Core\Extension;
@@ -20,6 +22,7 @@ use Throwable;
 use Wilr\Silverstripe\Algolia\Jobs\AlgoliaDeleteItemJob;
 use Wilr\Silverstripe\Algolia\Jobs\AlgoliaIndexItemJob;
 use Wilr\SilverStripe\Algolia\Service\AlgoliaIndexer;
+use Wilr\SilverStripe\Algolia\Service\AlgoliaQuerier;
 
 /**
  * @extends Extension<DataObject>
@@ -122,6 +125,148 @@ class AlgoliaObjectExtension extends Extension
         // Check as a logged out visitor, not whoever triggered the index
         // (e.g. a CMS user publishing the page).
         return (bool) Member::actAs(null, static fn () => $owner->canViewStage(Versioned::LIVE));
+    }
+
+    /**
+     * The Algolia hit this record was loaded from, when it was returned by
+     * {@see AlgoliaQuerier::fetchResults()}.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function getAlgoliaHit(): ?array
+    {
+        $hit = $this->getAlgoliaHitData()['hit'] ?? null;
+
+        return is_array($hit) ? $hit : null;
+    }
+
+    /**
+     * The Algolia query ID for the search that returned this record. Only set
+     * when searching with `clickAnalytics` enabled.
+     */
+    public function getAlgoliaQueryID(): ?string
+    {
+        $queryId = $this->getAlgoliaHitData()['queryID'] ?? null;
+
+        return is_string($queryId) ? $queryId : null;
+    }
+
+    /**
+     * The 1-based position of this record in the search results, across all
+     * pages, as expected by Algolia Insights click events.
+     */
+    public function getAlgoliaPosition(): ?int
+    {
+        $position = $this->getAlgoliaHitData()['position'] ?? null;
+
+        return is_int($position) ? $position : null;
+    }
+
+    /**
+     * Algolia's snippet of an attribute for this search, such as
+     * `$AlgoliaSnippet('objectForTemplate')`. The attribute must be listed in
+     * `attributesToSnippet`. Content is escaped and only the highlight tags are
+     * kept. Falls back to the escaped attribute value when there is no
+     * snippet, and null when the record didn't come from a search.
+     */
+    public function AlgoliaSnippet(string $attribute): ?DBHTMLText
+    {
+        return $this->renderAlgoliaHitAttribute('_snippetResult', $attribute);
+    }
+
+    /**
+     * Algolia's highlighted value of an attribute for this search, such as
+     * `$AlgoliaHighlight('objectTitle')`. Escaped in the same way as
+     * {@see AlgoliaSnippet()}.
+     */
+    public function AlgoliaHighlight(string $attribute): ?DBHTMLText
+    {
+        return $this->renderAlgoliaHitAttribute('_highlightResult', $attribute);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function getAlgoliaHitData(): array
+    {
+        $data = $this->owner->getDynamicData(AlgoliaQuerier::HIT_DATA_KEY);
+
+        return is_array($data) ? $data : [];
+    }
+
+    private function renderAlgoliaHitAttribute(string $resultKey, string $attribute): ?DBHTMLText
+    {
+        $data = $this->getAlgoliaHitData();
+        $hit = $this->getAlgoliaHit();
+
+        if ($hit === null) {
+            return null;
+        }
+
+        $html = null;
+
+        if (isset($hit[$resultKey][$attribute])) {
+            $html = self::formatAlgoliaHighlightResult(
+                $hit[$resultKey][$attribute],
+                (string) ($data['highlightPreTag'] ?? AlgoliaQuerier::DEFAULT_HIGHLIGHT_PRE_TAG),
+                (string) ($data['highlightPostTag'] ?? AlgoliaQuerier::DEFAULT_HIGHLIGHT_POST_TAG)
+            );
+        }
+
+        if ($html === null && isset($hit[$attribute]) && is_scalar($hit[$attribute])) {
+            $html = Convert::raw2xml((string) $hit[$attribute]);
+        }
+
+        if ($html === null) {
+            return null;
+        }
+
+        /** @var DBHTMLText $field */
+        $field = DBField::create_field('HTMLFragment', $html);
+
+        return $field;
+    }
+
+    /**
+     * Escape a `_snippetResult` / `_highlightResult` entry, keeping only the
+     * highlight tags the search asked for. Algolia doesn't escape the
+     * attribute text, so outputting the value as-is would render any markup
+     * in the indexed content.
+     */
+    private static function formatAlgoliaHighlightResult(mixed $result, string $preTag, string $postTag): ?string
+    {
+        if (!is_array($result)) {
+            return null;
+        }
+
+        if (array_key_exists('value', $result)) {
+            if (!is_scalar($result['value'])) {
+                return null;
+            }
+
+            return str_replace(
+                [Convert::raw2xml($preTag), Convert::raw2xml($postTag)],
+                [$preTag, $postTag],
+                Convert::raw2xml((string) $result['value'])
+            );
+        }
+
+        // Array attributes return a list of results
+        if (array_is_list($result)) {
+            $parts = [];
+
+            foreach ($result as $item) {
+                $part = self::formatAlgoliaHighlightResult($item, $preTag, $postTag);
+
+                if ($part !== null && $part !== '') {
+                    $parts[] = $part;
+                }
+            }
+
+            return $parts ? implode(', ', $parts) : null;
+        }
+
+        return null;
     }
 
     /**
