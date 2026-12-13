@@ -14,6 +14,7 @@ use SilverStripe\Control\HTTPRequest;
 use SilverStripe\Control\Session;
 use SilverStripe\Core\Config\Config;
 use SilverStripe\Core\Config\Configurable;
+use SilverStripe\Core\Extensible;
 use SilverStripe\Core\Injector\Injector;
 use SilverStripe\Versioned\Versioned;
 use SilverStripe\View\Requirements;
@@ -25,10 +26,19 @@ use Throwable;
  * templates. Main content should be low-weighted as depending on your
  * front-end the <main> element may contain other information which should
  * not be indexed.
+ *
+ * Pages are rendered outside of the normal request lifecycle, so
+ * controller init() logic (such as theme selection) does not run. Extensions
+ * can restore that context with the following hooks:
+ *
+ * - onBeforeCrawl(): called before the page is rendered
+ * - updateCrawlThemes(array &$themes): adjust the themes used to render
+ * - onAfterCrawl(): called after rendering, even when rendering failed
  */
 class AlgoliaPageCrawler
 {
     use Configurable;
+    use Extensible;
 
     /**
      * DOM elements that should create a separator after their content
@@ -119,30 +129,36 @@ class AlgoliaPageCrawler
         //Always set to live to ensure we don't pick up draft content in our render eg. draft elemental blocks
         Versioned::set_stage(Versioned::LIVE);
 
-        // Enable frontend themes in order to correctly render the elements as
-        // they would be for the frontend
         Config::nest();
         $oldThemes = SSViewer::get_themes();
-        SSViewer::set_themes(SSViewer::config()->get('themes'));
-
         Requirements::clear();
 
-        $controller = ModelAsController::controller_for($this->item);
-        $current = Controller::curr();
-
-        if ($current) {
-            $controller->setRequest($current->getRequest());
-        } else {
-            $request = new HTTPRequest('GET', $this->item->Link());
-            $request->setSession(new Session([]));
-
-            $controller->setRequest($request);
-            $controller->pushCurrent();
-        }
-
+        $pushedController = null;
         $output = '';
 
         try {
+            $this->extend('onBeforeCrawl');
+
+            // Enable frontend themes in order to correctly render the elements as
+            // they would be for the frontend
+            $themes = SSViewer::config()->get('themes');
+            $this->extend('updateCrawlThemes', $themes);
+            SSViewer::set_themes($themes);
+
+            $controller = ModelAsController::controller_for($this->item);
+            $current = Controller::curr();
+
+            if ($current) {
+                $controller->setRequest($current->getRequest());
+            } else {
+                $request = new HTTPRequest('GET', $this->item->Link());
+                $request->setSession(new Session([]));
+
+                $controller->setRequest($request);
+                $controller->pushCurrent();
+                $pushedController = $controller;
+            }
+
             $renderedContent = $controller->render();
 
             $pageText = '';
@@ -168,14 +184,24 @@ class AlgoliaPageCrawler
             $output = $pageText;
         } catch (Throwable $e) {
             Injector::inst()->get(LoggerInterface::class)->error($e);
-        }
+        } finally {
+            // Don't leave the crawled page's controller as the current
+            // controller, otherwise subsequent crawls reuse its request.
+            if ($pushedController && Controller::curr() === $pushedController) {
+                $pushedController->popCurrent();
+            }
 
-        SSViewer::set_themes($oldThemes);
-        Requirements::restore();
-        Config::unnest();
+            try {
+                $this->extend('onAfterCrawl');
+            } finally {
+                SSViewer::set_themes($oldThemes);
+                Requirements::restore();
+                Config::unnest();
 
-        if ($originalStage) {
-            Versioned::set_stage($originalStage);
+                if ($originalStage) {
+                    Versioned::set_stage($originalStage);
+                }
+            }
         }
 
         if ($this->config()->get('content_cutoff_bytes')) {
@@ -183,6 +209,11 @@ class AlgoliaPageCrawler
         }
 
         return $output;
+    }
+
+    public function getItem(): ?DataObject
+    {
+        return $this->item;
     }
 
     /**

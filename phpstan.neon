@@ -4,3 +4,8 @@ parameters:
     level: 8
     paths:
         - src/
+    ignoreErrors:
+        # silverstripe/subsites is optional and not installed for analysis
+        -
+            message: '#SilverStripe\\Subsites\\#'
+            path: src/Extensions/SubsitesPageCrawlerExtension.php
